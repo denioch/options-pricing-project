@@ -244,6 +244,18 @@ def black_scholes_call(stock, strike, days, volatility, risk_free_rate, dividend
     )
 
 
+def load_risk_free_rates(csv_path="DGS3MO.csv"):
+    # 3-month treasury rate for each day, downloaded from FRED (series DGS3MO)
+    # returns None if the file is missing
+    if not Path(csv_path).exists():
+        return None
+    rates = pd.read_csv(csv_path)
+    rates.columns = ["date", "rate"]
+    rates["date"] = pd.to_datetime(rates["date"])
+    rates["rate"] = pd.to_numeric(rates["rate"], errors="coerce") / 100  # percent -> decimal
+    return rates.set_index("date")["rate"].ffill()  # holidays use the previous day's rate
+
+
 def train_networks(arrays):
     #train 3 neural networks to compare architectures
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -273,9 +285,17 @@ def train_networks(arrays):
 def calculate_black_scholes_prices(options, test_rows):
     
     # use black scholes as a comparison
-    risk_free_rate = 0.02
     dividend_yield = 0.015
     test_options = options.loc[test_rows]
+    rates = load_risk_free_rates()
+    if rates is None:
+        # no rates file: use 2% for every option
+        risk_free_rate = np.full(len(test_options), 0.02)
+    else:
+        # rate on each quote date (or the last day before it); 2% if a date has no real rate
+        risk_free_rate = (
+            rates.reindex(test_options["quote_date"], method="ffill").fillna(0.02).to_numpy()
+        )
     predictions = black_scholes_call(
         test_options["stock_price"].to_numpy(),
         test_options["strike_price"].to_numpy(),
@@ -284,7 +304,7 @@ def calculate_black_scholes_prices(options, test_rows):
         risk_free_rate,
         dividend_yield,
     )
-    assumptions = {"risk_free_rate": risk_free_rate, "dividend_yield": dividend_yield}
+    assumptions = {"risk_free_rate": np.mean(risk_free_rate), "dividend_yield": dividend_yield}
     return predictions, assumptions
 
 
@@ -327,7 +347,7 @@ def evaluate_models(arrays, trained_networks, black_scholes_prediction, assumpti
         )
 
     print(
-        f"\nBlack-Scholes assumptions: risk-free rate="
+        f"\nBlack-Scholes assumptions: average risk-free rate="
         f"{assumptions['risk_free_rate']:.1%}, "
         f"dividend yield={assumptions['dividend_yield']:.1%}; European call formula."
     )
