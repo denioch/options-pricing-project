@@ -1,11 +1,63 @@
-# options-pricing-project
-Applied Deep Learning project comparing neural networks with Black–Scholes for SPY option pricing.
+# SPY Option Pricing with Neural Networks
 
-This project will be investigating the use of deep learning to predict the prices of financial option using historical market data. Options are financial derivatives that give the holder the right, but not the obligation, to buy or sell an underlying asset, such as a stock or exchange-traded fund (ETF), at a specified price under agreed conditions. Traditional pricing models, such as Black–Scholes, estimate option values by assuming that the underlying asset price follows geometric Brownian motion with constant volatility. However, their theoretical prices may differ from observed market prices. This project will investigate whether feed-forward neural networks trained on historical market data can estimate observed option prices more accurately than the Black–Scholes model.
+This project compares feed-forward neural networks with a Black–Scholes benchmark for estimating SPY call option prices from historical option quotes.
 
-The neural network will be trained using historical publicly available market data with input features including the underlying asset price (the current market price of the stock or ETF), the strike price (the specified price at which the asset can be bought or sold under the contract), time to expiration (the time remaining until the option expires), option type (a call option gives the holder the right to buy the asset, while a put option gives the holder the right to sell it), and historical volatility (a measure of how much the underlying asset's price has fluctuated in the past). The project will investigate how different neural depths, widths and activation functions will affect prediction accuracy. Optimization methods such as stochastic gradient descent with momentum and ADAM will also be compared.
-The key outputs will include a trained neural network, a comparison of different model configurations, and visualisations of prediction errors. Performance will be evaluated using mean absolute error (MAE), which measures the average absolute difference between predicted and observed prices, and root mean squared error (RMSE), which penalises larger prediction errors more heavily. The final neural network and black scholes will be evaluated on the test set. Test-set pricing errors will be visualised to compare the neural network with Black–Scholes and examine how accuracy varies by option type, moneyness and time to expiration.
-The project will use publicly available SPY ETF options quotes from 2020–2022. The midpoint of the bid and ask prices will serve as the target price. Data preparation will address missing values, invalid quotes and unusually wide bid–ask spreads. The inputs and assumptions required for the Black–Scholes benchmark will be documented to support interpretation of the comparison.
-The data will be divided chronologically into training, validation and test sets, keeping all observations from each quote date together. Preprocessing will be fitted using training data only, and features derived directly from the target price will be excluded to reduce data leakage. The network will be trained to minimise mean squared error using backpropagation to calculate gradients. Validation performance will guide model selection, while the test set will remain unused until final evaluation. The analysis will acknowledge limitations, including the use of the European-style Black–Scholes model to benchmark SPY options, which allow early exercise.
+## Project status
 
+The current training script:
 
+- Reads SPY option quotes from `spy_2020_2022.csv`.
+- Uses call options only. The target is the midpoint of the call bid and ask.
+- Uses the underlying SPY price, strike price, days to expiry, and historical volatility as inputs.
+- Calculates historical volatility from the previous 20 daily SPY returns, annualized using 252 trading days. The volatility feature is shifted by one day so it uses data available before the quote date.
+- Splits quote dates chronologically into training (70%), validation (15%), and test (15%) sets. Quotes from a date stay in the same set.
+- Trains and compares three feed-forward networks: one hidden layer with ReLU, two hidden layers with ReLU, and two hidden layers with tanh.
+- Uses mean squared error, SGD with a learning rate of 0.01, and early stopping based on validation MSE (up to 100 epochs, patience of 5 epochs).
+- Calculates Black–Scholes call prices and reports MSE, MAE, and RMSE for each model on the held-out test set.
+
+The script currently does not compare Adam or SGD with momentum, train put-option models, or create plots.
+
+## Repository contents
+
+- `train_options_nn.py` — data preparation, neural network training, Black–Scholes pricing, and metric comparison.
+- `spy_2020_2022.csv` — SPY option quote data used by the script.
+
+## Setup
+
+Use Python 3.10 or newer. From the project directory, install the packages used by the script:
+
+```bash
+python -m pip install numpy pandas torch
+```
+
+The CSV file must be in the project directory because the script reads `spy_2020_2022.csv` using a relative path.
+
+## Run
+
+From the project directory, run:
+
+```bash
+python train_options_nn.py
+```
+
+The script prints the number of prepared examples, the date split, training progress, validation metrics, test metrics, and the Black–Scholes assumptions. It trains all three neural networks on each full run. Training time depends on your computer.
+
+## Black–Scholes assumptions
+
+The benchmark uses the European call option formula and date-specific U.S. Treasury rates for the risk-free rate, rather than a single fixed rate. It uses a constant dividend yield of 1.5% and the same historical volatility feature as the neural network. The Treasury rate is intended to reflect the market rate for the quote date; the dividend yield remains a simplifying assumption.
+
+SPY options are American-style and can be exercised before expiry, while this implementation uses the European Black–Scholes formula. Interpret the benchmark with that limitation in mind.
+
+## Metrics
+
+- **MSE**: mean squared error, reported in squared dollars; larger mistakes receive more weight.
+- **MAE**: mean absolute error in dollars.
+- **RMSE**: square root of MSE, in dollars.
+
+Validation metrics are used to compare neural network configurations. Test metrics compare the trained models with Black–Scholes on the same held-out quote dates.
+
+## Data and modeling notes
+
+Rows with missing or non-positive required values, zero days to expiry, or a call ask below the call bid are discarded. The script does not currently filter unusually wide bid–ask spreads.
+
+This is a research and learning project, not a trading system. Results depend on the quote data, feature choices, and Black–Scholes assumptions. The current implementation covers calls only and uses a simple fixed-rate Black–Scholes benchmark.
