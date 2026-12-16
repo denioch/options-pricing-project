@@ -1,4 +1,5 @@
 import copy
+import hashlib
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +14,9 @@ MAXIMUM_EPOCHS = 100
 EARLY_STOPPING_PATIENCE = 5
 BATCH_SIZE = 4096
 LEARNING_RATE = 0.01
+ADAM_LEARNING_RATE = 0.001
+MODEL_DIRECTORY = Path("model_output")
+MODEL_VERSION = 1
 
 
 class NeuralNetwork(nn.Module):
@@ -143,6 +147,8 @@ def prepare_arrays(options, training_rows, validation_rows, test_rows):
         "y_test": y_test,
         "y_mean": y_mean,
         "y_std": y_std,
+        "x_mean": x_mean,
+        "x_std": x_std,
     }
 
 
@@ -157,7 +163,7 @@ def predict_prices(model, features, device, y_mean, y_std):
     return np.concatenate(predictions, axis=0) * y_std + y_mean
 
 
-def train_configuration(configuration, arrays, device, seed):
+def train_configuration(configuration, arrays, device, seed, optimizer_name="SGD"):
     """Train one network, using validation MSE for early stopping."""
     torch.manual_seed(seed)
     model = NeuralNetwork(
@@ -179,14 +185,17 @@ def train_configuration(configuration, arrays, device, seed):
     validation_batches = DataLoader(validation_data, batch_size=BATCH_SIZE)
 
     loss_function = nn.MSELoss()
-    optimizer = torch.optim.SGD(model.parameters(), lr=LEARNING_RATE)
+    if optimizer_name == "Adam":
+        optimizer = torch.optim.Adam(model.parameters(), lr=ADAM_LEARNING_RATE)
+    else:
+        optimizer = torch.optim.SGD(model.parameters(), lr=LEARNING_RATE)
     best_validation_mse = float("inf")
     best_weights = None
     best_epoch = 0
     epochs_without_improvement = 0
     y_std = arrays["y_std"]
 
-    print(f"\nTraining {configuration['name']} ...")
+    print(f"\nTraining {configuration['name']} with {optimizer_name} ...")
     for epoch in range(MAXIMUM_EPOCHS):
         model.train()
         for batch_X, batch_y in training_batches:
@@ -256,19 +265,95 @@ def load_risk_free_rates(csv_path="DGS3MO.csv"):
     return rates.set_index("date")["rate"].ffill()  # holidays use the previous day's rate
 
 
+def get_training_data_signature(arrays):
+    """Hash the train and validation arrays to detect changed data."""
+    digest = hashlib.sha256()
+    for key in ("X_train", "y_train", "X_validation", "y_validation"):
+        values = np.ascontiguousarray(arrays[key])
+        digest.update(memoryview(values).cast("B"))
+    return digest.hexdigest()
+
+
+def load_saved_network(checkpoint_path, configuration, metadata, device):
+    """Load a matching saved network; return None if it is missing or stale."""
+    if not checkpoint_path.exists():
+        return None
+
+    checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=True)
+    if checkpoint["metadata"] != metadata:
+        return None
+
+    model = NeuralNetwork(
+        input_count=4,
+        hidden_sizes=configuration["hidden_sizes"],
+        activation=configuration["activation"],
+    ).to(device)
+    model.load_state_dict(checkpoint["state_dict"])
+    print(f"Loading saved model: {checkpoint_path}")
+    return model, checkpoint["best_epoch"]
+
+
+def save_network(model, best_epoch, configuration, metadata, arrays, checkpoint_path):
+    """Save weights, network settings, and the feature scaling values."""
+    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save({
+        "state_dict": model.state_dict(),
+        "metadata": metadata,
+        "best_epoch": best_epoch,
+        "hidden_sizes": configuration["hidden_sizes"],
+        "activation": configuration["activation"],
+        "feature_names": ["stock_price", "strike_price", "days_to_expiry", "volatility"],
+        "x_mean": torch.as_tensor(arrays["x_mean"]),
+        "x_std": torch.as_tensor(arrays["x_std"]),
+        "y_mean": float(arrays["y_mean"]),
+        "y_std": float(arrays["y_std"]),
+    }, checkpoint_path)
+    print(f"Saved model: {checkpoint_path}")
+
+
 def train_networks(arrays):
-    #train 3 neural networks to compare architectures
+    # Compare all architectures with SGD, then compare Adam on the best two.
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    MODEL_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    data_signature = get_training_data_signature(arrays)
     configurations = [
         {"name": "1 layer ReLU (current)", "hidden_sizes": [16], "activation": "relu"},
         {"name": "2 layers ReLU", "hidden_sizes": [32, 16], "activation": "relu"},
         {"name": "2 layers tanh", "hidden_sizes": [16, 16], "activation": "tanh"},
     ]
-    trained_networks = []
-    for number, configuration in enumerate(configurations):
-        model, best_epoch = train_configuration(configuration, arrays, device, 42 + number)
-        trained_networks.append({
+    def train_or_load(configuration, optimizer_name, seed):
+        model_filename = configuration["name"].lower().replace(" ", "_").replace("(", "").replace(")", "")
+        optimizer_suffix = "" if optimizer_name == "SGD" else "_adam"
+        checkpoint_path = MODEL_DIRECTORY / f"{model_filename}{optimizer_suffix}.pt"
+        metadata = {
+            "model_version": MODEL_VERSION,
+            "data_signature": data_signature,
             "name": configuration["name"],
+            "hidden_sizes": configuration["hidden_sizes"],
+            "activation": configuration["activation"],
+            "maximum_epochs": MAXIMUM_EPOCHS,
+            "early_stopping_patience": EARLY_STOPPING_PATIENCE,
+            "batch_size": BATCH_SIZE,
+            "learning_rate": LEARNING_RATE if optimizer_name == "SGD" else ADAM_LEARNING_RATE,
+        }
+        if optimizer_name != "SGD":
+            metadata["optimizer"] = optimizer_name
+
+        saved_network = load_saved_network(
+            checkpoint_path, configuration, metadata, device
+        )
+        if saved_network is None:
+            model, best_epoch = train_configuration(
+                configuration, arrays, device, seed, optimizer_name
+            )
+            save_network(
+                model, best_epoch, configuration, metadata, arrays, checkpoint_path
+            )
+        else:
+            model, best_epoch = saved_network
+
+        return {
+            "name": f"{configuration['name']} + {optimizer_name}",
             "best_epoch": best_epoch,
             "validation_prediction": predict_prices(
                 model, arrays["X_validation"], device,
@@ -278,7 +363,32 @@ def train_networks(arrays):
                 model, arrays["X_test"], device,
                 arrays["y_mean"], arrays["y_std"]
             ),
-        })
+        }
+
+    trained_networks = []
+    for number, configuration in enumerate(configurations):
+        trained_networks.append(train_or_load(configuration, "SGD", 42 + number))
+
+    # Select architectures using validation MSE, then train Adam counterparts.
+    best_architectures = sorted(
+        trained_networks,
+        key=lambda network: calculate_metrics(
+            arrays["y_validation"], network["validation_prediction"]
+        )["MSE"],
+    )[:2]
+    print("\nBest architectures by SGD validation MSE:")
+    for network in best_architectures:
+        print(f"  {network['name']}")
+
+    for number, best_network in enumerate(best_architectures):
+        configuration = next(
+            config for config in configurations
+            if config["name"] == best_network["name"].split(" + ")[0]
+        )
+        trained_networks.append(
+            train_or_load(configuration, "Adam", seed=100 + number)
+        )
+
     return trained_networks
 
 

@@ -1,38 +1,61 @@
 # SPY Option Pricing with Neural Networks
 
-This project compares feed-forward neural networks with a Black–Scholes benchmark for estimating SPY call option prices from historical option quotes.
+This project compares feed-forward neural networks with a Black-Scholes benchmark for estimating SPY call option prices from historical option quotes.
 
-## Project status
+## Current workflow
 
-The current training script:
+The training script (`train_options_nn.py`):
 
-- Reads SPY option quotes from `spy_2020_2022.csv`.
-- Uses call options only. The target is the midpoint of the call bid and ask.
-- Uses the underlying SPY price, strike price, days to expiry, and historical volatility as inputs.
-- Calculates historical volatility from the previous 20 daily SPY returns, annualized using 252 trading days. The volatility feature is shifted by one day so it uses data available before the quote date.
-- Splits quote dates chronologically into training (70%), validation (15%), and test (15%) sets. Quotes from a date stay in the same set.
-- Trains and compares three feed-forward networks: one hidden layer with ReLU, two hidden layers with ReLU, and two hidden layers with tanh.
-- Uses mean squared error, SGD with a learning rate of 0.01, and early stopping based on validation MSE (up to 100 epochs, patience of 5 epochs).
-- Calculates Black–Scholes call prices and reports MSE, MAE, and RMSE for each model on the held-out test set.
+- Reads SPY option quotes from `spy_2020_2022.csv` and uses call options only.
+- Uses the midpoint of each call's bid and ask as the target price.
+- Uses the underlying price, strike price, days to expiry, and historical volatility as model inputs.
+- Calculates annualized historical volatility from the previous 20 daily SPY returns. The calculation is shifted by one day so it only uses earlier prices.
+- Splits quote dates chronologically into training (70%), validation (15%), and test (15%) sets, keeping all quotes from a date together.
+- Trains three feed-forward network configurations with SGD: one hidden layer with ReLU, two hidden layers with ReLU, and two hidden layers with tanh.
+- Selects the two strongest architectures by validation MSE, then trains Adam versions of those two architectures.
+- Uses early stopping based on validation MSE (up to 100 epochs, with a patience of 5 epochs). SGD uses a learning rate of 0.01; Adam uses 0.001.
+- Saves each best-validation checkpoint under `model_output/` and reuses it on later runs when the data and training settings match.
+- Compares the three SGD models and two selected Adam models with Black-Scholes using MSE, MAE, and RMSE on the same held-out test quotes.
 
-The script currently does not compare Adam or SGD with momentum, train put-option models, or create plots.
+The Black-Scholes benchmark uses the European call formula, date-specific 3-month U.S. Treasury rates from `DGS3MO.csv`, and a constant 1.5% dividend yield. The rate for a quote date is filled forward from the latest available Treasury observation. If the Treasury file is missing, the script falls back to a constant 2% rate. The benchmark uses the same historical volatility feature as the neural networks.
 
-## Repository contents
+## Repository files
 
-- `train_options_nn.py` — data preparation, neural network training, Black–Scholes pricing, and metric comparison.
-- `spy_2020_2022.csv` — SPY option quote data used by the script.
+- `train_options_nn.py` — prepares data, trains and evaluates the neural networks, and calculates Black-Scholes prices.
+- `demo_neural_network.py` — loads saved neural network checkpoints and predicts a sample option price.
+- `demo_black_scholes.py` — quick single-example Black-Scholes pricing calculation.
+- `spy_2020_2022.csv` — SPY option quote data used for model training and testing.
+- `DGS3MO.csv` — daily 3-month Treasury rate observations used by the Black-Scholes benchmark.
+- `requirements.txt` — pinned Python package dependencies.
+- `model_output/` — generated folder containing saved neural network checkpoints after training.
 
 ## Setup
 
-Use Python 3.10 or newer. From the project directory, install the packages used by the script:
+Use Python 3.10 or newer. From the project directory, install the dependencies:
 
 ```bash
-python -m pip install numpy pandas torch
+python -m pip install -r requirements.txt
 ```
 
-The CSV file must be in the project directory because the script reads `spy_2020_2022.csv` using a relative path.
+Keep `spy_2020_2022.csv` and `DGS3MO.csv` in the project directory when running the training script. The options data file is large, and the full training run can take a while.
 
-## Run
+## Quick neural-network demo
+
+Run a small feed-forward network demo:
+
+```bash
+python demo_neural_network.py
+```
+
+The demo loads each saved model in `model_output/`, uses its saved architecture and scaling values, and prints its price prediction for one sample call. Run `python train_options_nn.py` first to create the checkpoints. The demo itself does not train the networks or load the large options CSV.
+
+For a direct Black-Scholes calculation without neural network training, run:
+
+```bash
+python demo_black_scholes.py
+```
+
+## Train and compare models
 
 From the project directory, run:
 
@@ -40,24 +63,18 @@ From the project directory, run:
 python train_options_nn.py
 ```
 
-The script prints the number of prepared examples, the date split, training progress, validation metrics, test metrics, and the Black–Scholes assumptions. It trains all three neural networks on each full run. Training time depends on your computer.
-
-## Black–Scholes assumptions
-
-The benchmark uses the European call option formula and date-specific U.S. Treasury rates for the risk-free rate, rather than a single fixed rate. It uses a constant dividend yield of 1.5% and the same historical volatility feature as the neural network. The Treasury rate is intended to reflect the market rate for the quote date; the dividend yield remains a simplifying assumption.
-
-SPY options are American-style and can be exercised before expiry, while this implementation uses the European Black–Scholes formula. Interpret the benchmark with that limitation in mind.
+The script prints data split sizes, neural network training progress, validation metrics, and a final test-set comparison of all three networks with Black-Scholes. On the first run it trains the networks and saves their best checkpoints. Later runs reuse those checkpoints when the training and validation data and training settings match. The script still reads and prepares the CSV data on each run. Remove `model_output/` if you want to train the networks again from scratch.
 
 ## Metrics
 
-- **MSE**: mean squared error, reported in squared dollars; larger mistakes receive more weight.
+- **MSE**: mean squared error, reported in squared dollars; larger errors have more influence.
 - **MAE**: mean absolute error in dollars.
 - **RMSE**: square root of MSE, in dollars.
 
-Validation metrics are used to compare neural network configurations. Test metrics compare the trained models with Black–Scholes on the same held-out quote dates.
+Validation results are used to compare the neural network configurations. The test set is reserved for the final comparison.
 
-## Data and modeling notes
+## Limitations and next steps
 
-Rows with missing or non-positive required values, zero days to expiry, or a call ask below the call bid are discarded. The script does not currently filter unusually wide bid–ask spreads.
+The benchmark assumes European exercise, while SPY options are American-style. The dividend yield is fixed at 1.5%, and the risk-free rate uses the 3-month Treasury series rather than a maturity-matched yield for each contract. The script filters missing or non-positive required values, expired options, and quotes where ask is below bid, but it does not currently filter unusually wide bid-ask spreads.
 
-This is a research and learning project, not a trading system. Results depend on the quote data, feature choices, and Black–Scholes assumptions. The current implementation covers calls only and uses a simple fixed-rate Black–Scholes benchmark.
+The current optimizer comparison covers Adam and plain SGD; it does not include SGD with momentum. The project covers calls only and does not yet create error plots. These remain possible follow-up work.
