@@ -24,6 +24,7 @@ The Black-Scholes benchmark uses the European call formula, date-specific 3-mont
 - `train_options_nn.py` — prepares data, trains and evaluates the neural networks, and calculates Black-Scholes prices.
 - `demo_neural_network.py` — loads saved neural network checkpoints and predicts a sample option price.
 - `demo_black_scholes.py` — quick single-example Black-Scholes pricing calculation.
+- `plot_performance.py` — plots test-set MSE, MAE, and RMSE from the saved metrics CSV.
 - `spy_2020_2022.csv` — SPY option quote data used for model training and testing.
 - `DGS3MO.csv` — daily 3-month Treasury rate observations used by the Black-Scholes benchmark.
 - `requirements.txt` — pinned Python package dependencies.
@@ -63,7 +64,15 @@ From the project directory, run:
 python train_options_nn.py
 ```
 
-The script prints data split sizes, neural network training progress, validation metrics, and a final test-set comparison of all three networks with Black-Scholes. On the first run it trains the networks and saves their best checkpoints. Later runs reuse those checkpoints when the training and validation data and training settings match. The script still reads and prepares the CSV data on each run. Remove `model_output/` if you want to train the networks again from scratch.
+The script prints data split sizes, neural network training progress, validation metrics, and a final test-set comparison of all five neural network runs with Black-Scholes. On the first run it trains the networks and saves their best checkpoints. Later runs reuse those checkpoints when the training and validation data and training settings match. The script still reads and prepares the CSV data on each run. Remove `model_output/` if you want to train the networks again from scratch.
+
+The script also saves validation and test metrics to `model_output/performance_metrics.csv`. After running the training script, create and view a test-set performance chart with:
+
+```bash
+python plot_performance.py
+```
+
+The chart is saved as `model_output/performance_comparison.png`.
 
 ## Metrics
 
@@ -77,4 +86,4 @@ Validation results are used to compare the neural network configurations. The te
 
 The benchmark assumes European exercise, while SPY options are American-style. The dividend yield is fixed at 1.5%, and the risk-free rate uses the 3-month Treasury series rather than a maturity-matched yield for each contract. The script filters missing or non-positive required values, expired options, and quotes where ask is below bid, but it does not currently filter unusually wide bid-ask spreads.
 
-The current optimizer comparison covers Adam and plain SGD; it does not include SGD with momentum. The project covers calls only and does not yet create error plots. These remain possible follow-up work.
+The current optimizer comparison covers Adam and plain SGD; it does not include SGD with momentum. The project covers calls only. The performance chart compares overall test metrics; more detailed error plots by moneyness, option price, and time to expiry remain possible follow-up work.

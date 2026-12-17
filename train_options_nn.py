@@ -429,10 +429,11 @@ def calculate_metrics(actual, predicted):
 
 
 def evaluate_models(arrays, trained_networks, black_scholes_prediction, assumptions):
-    
+    metric_rows = []
     print("\nValidation metrics (use these to choose a neural network):")
     for network in trained_networks:
         metrics = calculate_metrics(arrays["y_validation"], network["validation_prediction"])
+        metric_rows.append({"split": "validation", "model": network["name"], **metrics})
         print(
             f"{network['name']:<25} "
             f"MSE=${metrics['MSE']:.4f} squared  "
@@ -444,10 +445,10 @@ def evaluate_models(arrays, trained_networks, black_scholes_prediction, assumpti
     for network in trained_networks:
         metrics = calculate_metrics(arrays["y_test"], network["test_prediction"])
         test_results.append((network["name"], metrics))
-    test_results.append((
-        "Black-Scholes",
-        calculate_metrics(arrays["y_test"], black_scholes_prediction),
-    ))
+        metric_rows.append({"split": "test", "model": network["name"], **metrics})
+    black_scholes_metrics = calculate_metrics(arrays["y_test"], black_scholes_prediction)
+    test_results.append(("Black-Scholes", black_scholes_metrics))
+    metric_rows.append({"split": "test", "model": "Black-Scholes", **black_scholes_metrics})
 
     for name, metrics in test_results:
         print(
@@ -461,6 +462,7 @@ def evaluate_models(arrays, trained_networks, black_scholes_prediction, assumpti
         f"{assumptions['risk_free_rate']:.1%}, "
         f"dividend yield={assumptions['dividend_yield']:.1%}; European call formula."
     )
+    return pd.DataFrame(metric_rows)
 
 
 def main():
@@ -472,12 +474,17 @@ def main():
 
     trained_networks = train_networks(arrays)
     black_scholes_prediction, assumptions = calculate_black_scholes_prices(options, test_rows)
-    evaluate_models(arrays, trained_networks, black_scholes_prediction, assumptions)
+    metrics = evaluate_models(arrays, trained_networks, black_scholes_prediction, assumptions)
+    MODEL_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    metrics_path = MODEL_DIRECTORY / "performance_metrics.csv"
+    metrics.to_csv(metrics_path, index=False)
+    print(f"Saved performance metrics to {metrics_path}")
     return {
         "arrays": arrays,
         "neural_networks": trained_networks,
         "black_scholes_prediction": black_scholes_prediction,
         "black_scholes_assumptions": assumptions,
+        "metrics": metrics,
     }
 
 
